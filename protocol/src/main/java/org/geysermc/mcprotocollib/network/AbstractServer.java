@@ -121,6 +121,12 @@ public abstract class AbstractServer implements Server {
         this.callEvent(new SessionRemovedEvent(this, session));
     }
 
+    public void removeAllSessions() {
+        for (var session : this.sessions) {
+            removeSession(session);
+        }
+    }
+
     @Override
     public AbstractServer bind() {
         return this.bind(true);
