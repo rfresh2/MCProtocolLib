@@ -26,10 +26,14 @@ public class ChunkSection {
         this(original.blockCount, original.fluidCount, new DataPalette(original.chunkData), new DataPalette(original.biomeData));
     }
 
+    /// xyz in section relative coordinates
+    /// i.e. from block coords: (x & 15, y & 15, z & 15)
     public int getBlock(int x, int y, int z) {
         return this.chunkData.get(x, y, z);
     }
 
+    /// xyz in section relative coordinates
+    /// i.e. from block coords: (x & 15, y & 15, z & 15)
     public void setBlock(int x, int y, int z, int state) {
         int curr = this.chunkData.set(x, y, z, state);
         if (state != AIR && curr == AIR) {
@@ -45,6 +49,18 @@ public class ChunkSection {
                 this.blockCount--;
             }
         }
+    }
+
+    /// xyz in biome section relative coordinates. biomes are in smaller 4x4x4 sections
+    /// i.e. from block coords: ((x / 4) & 3, (y / 4) & 3, (z / 4) & 3)
+    public int getBiome(int x, int y, int z) {
+        return this.biomeData.get(x, y, z);
+    }
+
+    /// xyz in biome section relative coordinates. biomes are in smaller 4x4x4 sections
+    /// i.e. from block coords: ((x / 4) & 3, (y / 4) & 3, (z / 4) & 3)
+    public void setBiome(int x, int y, int z, int state) {
+        this.biomeData.set(x, y, z, state);
     }
 
     public boolean isBlockCountEmpty() {
