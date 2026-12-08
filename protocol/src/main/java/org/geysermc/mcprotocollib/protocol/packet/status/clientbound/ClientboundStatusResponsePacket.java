@@ -83,7 +83,12 @@ public class ClientboundStatusResponsePacket implements MinecraftPacket {
             enforcesSecureChat = data.get("enforcesSecureChat").getAsBoolean();
         }
 
-        return new ServerStatusInfo(description, players, version, icon, enforcesSecureChat);
+        String contact = null;
+        if (data.has("contact")) {
+            contact = data.get("contact").getAsString();
+        }
+
+        return new ServerStatusInfo(description, players, version, icon, enforcesSecureChat, contact);
     }
 
     public ClientboundStatusResponsePacket withInfo(ServerStatusInfo info) {
@@ -127,6 +132,10 @@ public class ClientboundStatusResponsePacket implements MinecraftPacket {
         }
 
         obj.addProperty("enforcesSecureChat", info.isEnforcesSecureChat());
+
+        if (info.getContact() != null) {
+            obj.addProperty("contact", info.getContact());
+        }
 
         return obj;
     }

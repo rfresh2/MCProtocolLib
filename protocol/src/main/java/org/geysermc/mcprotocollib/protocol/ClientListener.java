@@ -5,7 +5,16 @@ import lombok.SneakyThrows;
 import net.kyori.adventure.text.Component;
 import org.geysermc.mcprotocollib.auth.GameProfile;
 import org.geysermc.mcprotocollib.auth.SessionService;
+import org.geysermc.mcprotocollib.network.BuiltinFlags;
+import org.geysermc.mcprotocollib.network.ClientSession;
 import org.geysermc.mcprotocollib.network.Session;
+import org.geysermc.mcprotocollib.network.compression.CompressionConfig;
+import org.geysermc.mcprotocollib.network.compression.ZlibCompression;
+import org.geysermc.mcprotocollib.network.crypt.IVPair;
+import org.geysermc.mcprotocollib.network.crypt.PublicPeerInfo;
+import org.geysermc.mcprotocollib.network.crypt.SessionKeyExchange;
+import org.geysermc.mcprotocollib.network.crypt.SessionKeys;
+import org.geysermc.mcprotocollib.network.event.session.ConnectedEvent;
 import org.geysermc.mcprotocollib.network.event.session.SessionAdapter;
 import org.geysermc.mcprotocollib.network.packet.Packet;
 import org.geysermc.mcprotocollib.network.tcp.TcpClientSession;
@@ -26,22 +35,26 @@ import org.geysermc.mcprotocollib.protocol.packet.configuration.serverbound.Serv
 import org.geysermc.mcprotocollib.protocol.packet.handshake.serverbound.ClientIntentionPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundStartConfigurationPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.ServerboundConfigurationAcknowledgedPacket;
-import org.geysermc.mcprotocollib.protocol.packet.login.clientbound.ClientboundHelloPacket;
-import org.geysermc.mcprotocollib.protocol.packet.login.clientbound.ClientboundLoginCompressionPacket;
+import org.geysermc.mcprotocollib.protocol.packet.login.ConnectionOptionsPacket;
+import org.geysermc.mcprotocollib.protocol.packet.login.clientbound.ClientboundApplyOptionsPacket;
+import org.geysermc.mcprotocollib.protocol.packet.login.clientbound.ClientboundKeyPacket;
+import org.geysermc.mcprotocollib.protocol.packet.login.clientbound.ClientboundSetupCompressionPacket;
 import org.geysermc.mcprotocollib.protocol.packet.login.clientbound.ClientboundLoginDisconnectPacket;
 import org.geysermc.mcprotocollib.protocol.packet.login.clientbound.ClientboundLoginFinishedPacket;
 import org.geysermc.mcprotocollib.protocol.packet.login.serverbound.ServerboundHelloPacket;
 import org.geysermc.mcprotocollib.protocol.packet.login.serverbound.ServerboundKeyPacket;
 import org.geysermc.mcprotocollib.protocol.packet.login.serverbound.ServerboundLoginAcknowledgedPacket;
-import org.geysermc.mcprotocollib.protocol.packet.status.clientbound.ClientboundPongResponsePacket;
+import org.geysermc.mcprotocollib.protocol.packet.login.serverbound.ServerboundOptionsAppliedPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ping.clientbound.ClientboundPongResponsePacket;
+import org.geysermc.mcprotocollib.protocol.packet.ping.serverbound.ServerboundPingRequestPacket;
 import org.geysermc.mcprotocollib.protocol.packet.status.clientbound.ClientboundStatusResponsePacket;
-import org.geysermc.mcprotocollib.protocol.packet.status.serverbound.ServerboundPingRequestPacket;
 import org.geysermc.mcprotocollib.protocol.packet.status.serverbound.ServerboundStatusRequestPacket;
+import org.jspecify.annotations.Nullable;
 
-import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
+import javax.crypto.spec.IvParameterSpec;
 import java.io.IOException;
-import java.security.NoSuchAlgorithmException;
+import java.net.InetSocketAddress;
 import java.util.Collections;
 import java.util.Objects;
 
@@ -53,51 +66,61 @@ public class ClientListener extends SessionAdapter {
     private final ProtocolState targetState;
     private final boolean transferring;
 
+    private @Nullable SessionKeys pendingSessionKeys;
+    private @Nullable IVPair pendingIVSeeds;
+    private @Nullable CompressionConfig pendingCompression;
+
     @SneakyThrows
     @Override
     public void packetReceived(Session session, Packet packet) {
         MinecraftProtocol protocol = session.getPacketProtocol();
         if (protocol.getInboundState() == ProtocolState.LOGIN) {
-            if (packet instanceof ClientboundHelloPacket helloPacket) {
+            if (packet instanceof ClientboundKeyPacket keyPacket) {
                 GameProfile profile = session.getFlag(MinecraftConstants.PROFILE_KEY);
                 String accessToken = session.getFlag(MinecraftConstants.ACCESS_TOKEN_KEY);
 
-                if ((profile == null || accessToken == null) && helloPacket.isShouldAuthenticate()) {
+                if ((profile == null || accessToken == null) && keyPacket.isShouldAuthenticate()) {
                     throw new UnexpectedEncryptionException();
                 }
 
-                SecretKey key;
-                try {
-                    KeyGenerator gen = KeyGenerator.getInstance("AES");
-                    gen.init(128);
-                    key = gen.generateKey();
-                } catch (NoSuchAlgorithmException e) {
-                    throw new IllegalStateException("Failed to generate shared key.", e);
-                }
+                String clientName = profile.getName();
+                int protocolVersion = session.getPacketProtocol().getCodec().getProtocolVersion();
+                SessionKeyExchange sessionKeyExchange = SessionKeyExchange.createClientSide(clientName, protocolVersion, keyPacket.getSalt(), keyPacket.isShouldAuthenticate());
+                PublicPeerInfo serverInfo = new PublicPeerInfo(keyPacket.getServerKey(), keyPacket.getServerId());
+                SessionKeys sessionKeys = sessionKeyExchange.createSessionKeys(serverInfo);
+                byte[] signature = sessionKeys.computeIntegrityDigest();
+                this.pendingIVSeeds = new IVPair(signature);
 
                 SessionService sessionService = session.getFlag(MinecraftConstants.SESSION_SERVICE_KEY, new SessionService());
-                String serverId = SessionService.getServerId(helloPacket.getServerId(), helloPacket.getPublicKey(), key);
 
                 // TODO: Add generic error, disabled multiplayer and banned from playing online errors
                 try {
-                    if (helloPacket.isShouldAuthenticate()) {
-                        sessionService.joinServer(Objects.requireNonNull(profile, "final shouldAuthenticate changed value?"), Objects.requireNonNull(accessToken, "accessToken is required to join server"), serverId);
+                    if (keyPacket.isShouldAuthenticate()) {
+                        sessionService.joinServer(Objects.requireNonNull(profile, "final shouldAuthenticate changed value?"), Objects.requireNonNull(accessToken, "accessToken is required to join server"), sessionKeys.computeKeysAuthenticationDigest());
                     }
                 } catch (IOException e) {
                     session.disconnect(Component.translatable("disconnect.loginFailedInfo", Component.text(e.getMessage())), e);
                     return;
                 }
 
-                session.send(new ServerboundKeyPacket(helloPacket.getPublicKey(), key, helloPacket.getChallenge()));
+                this.pendingSessionKeys = sessionKeys;
+                session.send(new ServerboundKeyPacket(sessionKeys.peerInfoB().publicKey(), signature));
                 session.enableEncryption(key);
-            } else if (packet instanceof ClientboundLoginFinishedPacket) {
+            } else if (packet instanceof ClientboundLoginFinishedPacket loginFinishedPacket) {
                 session.switchInboundState(ProtocolState.CONFIGURATION);
                 session.send(new ServerboundLoginAcknowledgedPacket());
+                applyPendingSettings(session, loginFinishedPacket);
                 session.switchOutboundState(ProtocolState.CONFIGURATION);
             } else if (packet instanceof ClientboundLoginDisconnectPacket loginDisconnectPacket) {
                 session.disconnect(loginDisconnectPacket.getReason());
-            } else if (packet instanceof ClientboundLoginCompressionPacket loginCompressionPacket) {
-                session.setCompressionThreshold(loginCompressionPacket.getThreshold(), 0, false);
+            } else if (packet instanceof ClientboundSetupCompressionPacket setupCompressionPacket) {
+                int threshold = setupCompressionPacket.getThreshold();
+                if (threshold >= 0) {
+                    pendingCompression = new CompressionConfig(threshold, new ZlibCompression(), shouldValidateDecompression);
+                }
+            } else if (packet instanceof ClientboundApplyOptionsPacket applyOptionsPacket) {
+                checkPendingSettings(applyOptionsPacket);
+                session.send(ServerboundOptionsAppliedPacket.INSTANCE, () -> applyPendingSettings(session, applyOptionsPacket));
             }
         } else if (protocol.getInboundState() == ProtocolState.STATUS) {
             if (packet instanceof ClientboundStatusResponsePacket statusResponsePacket) {
@@ -128,7 +151,17 @@ public class ClientListener extends SessionAdapter {
                 session.switchOutboundState(ProtocolState.CONFIGURATION);
             } else if (packet instanceof ClientboundTransferPacket transferPacket) {
                 if (session.getFlag(MinecraftConstants.FOLLOW_TRANSFERS, true)) {
-                    TcpClientSession newSession = new TcpClientSession(transferPacket.getHost(), transferPacket.getPort(), session.getPacketProtocol(), ((TcpClientSession) session).getTcpManager());
+//                    TcpClientSession newSession = new TcpClientSession(transferPacket.getHost(), transferPacket.getPort(), session.getPacketProtocol(), ((TcpClientSession) session).getTcpManager());
+//                    newSession.setFlags(session.getFlags());
+//                    session.disconnect(Component.translatable("disconnect.transfer"));
+//                    newSession.connect(true, true);
+                    TcpClientSession newSession = new TcpClientSession(
+                        InetSocketAddress.createUnresolved(transferPacket.getHostString(), transferPacket.getPort()),
+                        session.getPacketProtocol(),
+                        session.getPacketHandlerExecutor(),
+                        session.getLocalAddress(),
+                        ((ClientSession) session).getProxy()
+                    );
                     newSession.setFlags(session.getFlags());
                     session.disconnect(Component.translatable("disconnect.transfer"));
                     newSession.connect(true, true);
@@ -145,7 +178,17 @@ public class ClientListener extends SessionAdapter {
                 }
             } else if (packet instanceof ClientboundTransferPacket transferPacket) {
                 if (session.getFlag(MinecraftConstants.FOLLOW_TRANSFERS, true)) {
-                    TcpClientSession newSession = new TcpClientSession(transferPacket.getHost(), transferPacket.getPort(), session.getPacketProtocol(), ((TcpClientSession) session).getTcpManager());
+//                    TcpClientSession newSession = new TcpClientSession(transferPacket.getHost(), transferPacket.getPort(), session.getPacketProtocol(), ((TcpClientSession) session).getTcpManager());
+//                    newSession.setFlags(session.getFlags());
+//                    session.disconnect(Component.translatable("disconnect.transfer"));
+//                    newSession.connect(true, true);
+                    ClientNetworkSession newSession = new ClientNetworkSession(
+                        InetSocketAddress.createUnresolved(transferPacket.getHostString(), transferPacket.getPort()),
+                        session.getPacketProtocol(),
+                        session.getPacketHandlerExecutor(),
+                        session.getLocalAddress(),
+                        ((ClientSession) session).getProxy()
+                    );
                     newSession.setFlags(session.getFlags());
                     session.disconnect(Component.translatable("disconnect.transfer"));
                     newSession.connect(true, true);

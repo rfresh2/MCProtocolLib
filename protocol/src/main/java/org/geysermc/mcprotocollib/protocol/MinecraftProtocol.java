@@ -19,6 +19,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.DataInputStream;
+import javax.crypto.spec.IvParameterSpec;
 import java.io.InputStream;
 import java.util.Objects;
 import java.util.UUID;
@@ -208,6 +209,14 @@ public class MinecraftProtocol extends PacketProtocol {
     @Override
     public PacketRegistry getOutboundPacketRegistry() {
         return Objects.requireNonNull(this.outboundStateRegistry, "packet registries not yet initialised");
+    }
+
+    protected EncryptionConfig createEncryption(Key inKey, Key outKey, IvParameterSpec inIv, IvParameterSpec outIv) {
+        try {
+            return new EncryptionConfig(new AESEncryption(inKey, outKey, inIv, outIv));
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException("Failed to create protocol encryption.", e);
+        }
     }
 
     /**
