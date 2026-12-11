@@ -19,7 +19,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.DataInputStream;
-import javax.crypto.spec.IvParameterSpec;
 import java.io.InputStream;
 import java.util.Objects;
 import java.util.UUID;
@@ -30,19 +29,6 @@ import java.util.zip.GZIPInputStream;
  */
 public class MinecraftProtocol extends PacketProtocol {
     private static final Logger log = LoggerFactory.getLogger(MinecraftProtocol.class);
-
-    /**
-     * The network codec sent from the server to the client during {@link ProtocolState#CONFIGURATION}.
-     * Lazily loaded once when {@link #newServerSession(Server, Session)} is invoked,
-     * if {@link #isUseDefaultListeners()} is true.
-     */
-    private static @Nullable CompoundTag DEFAULT_NETWORK_CODEC;
-    /**
-     * The tags sent from the server to the client during {@link ProtocolState#CONFIGURATION}.
-     * Lazily loaded once when {@link #newServerSession(Server, Session)} is invoked,
-     * if {@link #isUseDefaultListeners()} is true.
-     */
-    private static @Nullable CompoundTag DEFAULT_NETWORK_TAGS;
 
     /**
      * The codec used for the Minecraft protocol.
@@ -88,7 +74,7 @@ public class MinecraftProtocol extends PacketProtocol {
     private @Nullable String accessToken;
 
     /**
-     * Whether to add the default client and server listeners for performing initial login.
+     * Retained for API compatibility. This fork requires callers to register their own login listeners.
      */
     @Getter
     @Setter
@@ -177,9 +163,6 @@ public class MinecraftProtocol extends PacketProtocol {
 
         resetStates();
 
-        if (this.useDefaultListeners) {
-            session.addListener(new ClientListener(this.targetState, transferring));
-        }
         this.client = true;
     }
 
@@ -187,17 +170,6 @@ public class MinecraftProtocol extends PacketProtocol {
     public void newServerSession(Server server, Session session) {
         resetStates();
 
-        if (this.useDefaultListeners) {
-            if (DEFAULT_NETWORK_CODEC == null) {
-                DEFAULT_NETWORK_CODEC = loadNetworkCodec();
-            }
-
-//            if (DEFAULT_NETWORK_TAGS == null) {
-//                DEFAULT_NETWORK_TAGS = loadNetworkTags();
-//            }
-
-            session.addListener(new ServerListener(DEFAULT_NETWORK_CODEC, DEFAULT_NETWORK_TAGS));
-        }
         this.client = false;
     }
 
@@ -209,14 +181,6 @@ public class MinecraftProtocol extends PacketProtocol {
     @Override
     public PacketRegistry getOutboundPacketRegistry() {
         return Objects.requireNonNull(this.outboundStateRegistry, "packet registries not yet initialised");
-    }
-
-    protected EncryptionConfig createEncryption(Key inKey, Key outKey, IvParameterSpec inIv, IvParameterSpec outIv) {
-        try {
-            return new EncryptionConfig(new AESEncryption(inKey, outKey, inIv, outIv));
-        } catch (GeneralSecurityException e) {
-            throw new IllegalStateException("Failed to create protocol encryption.", e);
-        }
     }
 
     /**

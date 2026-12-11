@@ -15,8 +15,6 @@ public class ServerboundKeyPacket implements MinecraftPacket {
     private final byte[] signature;
 
     public ServerboundKeyPacket(ByteBuf in) {
-        // todo: make sure read checks length
-        a
         this.clientKey = MinecraftTypes.readX509XDHPublicKey(in);
         this.signature = MinecraftTypes.readFixedSizeByteArray(in, 32);
     }

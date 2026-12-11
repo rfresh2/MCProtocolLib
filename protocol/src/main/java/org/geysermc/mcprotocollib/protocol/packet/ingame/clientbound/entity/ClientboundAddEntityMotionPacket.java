@@ -25,9 +25,4 @@ public class ClientboundAddEntityMotionPacket implements MinecraftPacket {
         MinecraftTypes.writeVarInt(out, this.id);
         MinecraftTypes.writeLpVec3(out, this.impulse);
     }
-
-    @Override
-    public boolean shouldRunOnGameThread() {
-        return true;
-    }
 }

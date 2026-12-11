@@ -51,14 +51,12 @@ public class ChunkSection {
         }
     }
 
-    /// xyz in biome section relative coordinates. biomes are in smaller 4x4x4 sections
-    /// i.e. from block coords: ((x / 4) & 3, (y / 4) & 3, (z / 4) & 3)
+    /// Biomes use section-relative block coordinates (x & 15, y & 15, z & 15).
     public int getBiome(int x, int y, int z) {
         return this.biomeData.get(x, y, z);
     }
 
-    /// xyz in biome section relative coordinates. biomes are in smaller 4x4x4 sections
-    /// i.e. from block coords: ((x / 4) & 3, (y / 4) & 3, (z / 4) & 3)
+    /// Biomes use section-relative block coordinates (x & 15, y & 15, z & 15).
     public void setBiome(int x, int y, int z, int state) {
         this.biomeData.set(x, y, z, state);
     }

@@ -5,7 +5,7 @@ import org.geysermc.mcprotocollib.protocol.data.game.chunk.PalettedWorldState;
 
 @Getter
 public enum PaletteType {
-    BIOME(1, 3, 64),
+    BIOME(1, 8, 4096),
     BLOCK_STATE(4, 8, 4096);
 
     private final int minBitsPerEntry;

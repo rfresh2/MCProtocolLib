@@ -17,6 +17,8 @@ import lombok.Setter;
 import net.kyori.adventure.text.Component;
 import org.geysermc.mcprotocollib.network.Flag;
 import org.geysermc.mcprotocollib.network.Session;
+import org.geysermc.mcprotocollib.network.crypt.IVPair;
+import org.geysermc.mcprotocollib.network.crypt.SessionKeys;
 import org.geysermc.mcprotocollib.network.event.session.SessionListener;
 import org.geysermc.mcprotocollib.network.packet.Packet;
 import org.geysermc.mcprotocollib.protocol.MinecraftProtocol;
@@ -27,7 +29,6 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import javax.crypto.SecretKey;
 import java.net.ConnectException;
 import java.net.SocketAddress;
 import java.security.GeneralSecurityException;
@@ -306,19 +307,34 @@ public abstract class TcpSession extends SimpleChannelInboundHandler<Packet> imp
     }
 
     @Override
-    public void enableEncryption(SecretKey key) {
+    public void enableEncryption(SessionKeys keys) {
         if (channel == null) {
-            throw new IllegalStateException("Connect the client before initializing encryption!");
+            throw new IllegalStateException("Connect the session before initializing encryption!");
         }
         try {
             var factory = Natives.cipher.get();
             LOGGER.debug("Initialized encryption variant: {}", Natives.cipher.getLoadedVariant());
-            var decrypt = factory.forDecryption(key);
-            var encrypt = factory.forEncryption(key);
-            var encoder = new TcpPacketEncryptionEncoder(this, encrypt);
-            var decoder = new TcpPacketEncryptionDecoder(this, decrypt);
-            this.channel.pipeline().addBefore(TcpPacketSizeDecoder.ID, TcpPacketEncryptionDecoder.ID, decoder);
-            this.channel.pipeline().addBefore(TcpPacketSizeEncoder.ID, TcpPacketEncryptionEncoder.ID, encoder);
+            var server = this instanceof TcpServerSession;
+            var ivs = new IVPair(keys.computeIntegrityDigest());
+            var inboundKey = server ? keys.streamBToA() : keys.streamAToB();
+            var outboundKey = server ? keys.streamAToB() : keys.streamBToA();
+            var inboundIv = server ? ivs.clientToServer() : ivs.serverToClient();
+            var outboundIv = server ? ivs.serverToClient() : ivs.clientToServer();
+
+            var pipeline = this.channel.pipeline();
+            if (pipeline.get(TcpPacketEncryptionDecoder.ID) != null) {
+                throw new IllegalStateException("Encryption is already enabled");
+            }
+            // The size decoder remains in place when compression replaces the size encoder.
+            var decrypt = factory.forDecryption(inboundKey, inboundIv.getIV());
+            pipeline.addBefore(TcpPacketSizeDecoder.ID, TcpPacketEncryptionDecoder.ID, new TcpPacketEncryptionDecoder(this, decrypt));
+            try {
+                var encrypt = factory.forEncryption(outboundKey, outboundIv.getIV());
+                pipeline.addBefore(TcpPacketSizeDecoder.ID, TcpPacketEncryptionEncoder.ID, new TcpPacketEncryptionEncoder(this, encrypt));
+            } catch (GeneralSecurityException e) {
+                pipeline.remove(TcpPacketEncryptionDecoder.ID);
+                throw e;
+            }
         } catch (final GeneralSecurityException e) {
             throw new RuntimeException("Failed to initialize encryption.", e);
         }

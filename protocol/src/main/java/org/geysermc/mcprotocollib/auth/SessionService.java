@@ -5,17 +5,13 @@ import lombok.Setter;
 import org.geysermc.mcprotocollib.auth.util.HTTPUtils;
 import org.geysermc.mcprotocollib.auth.util.UUIDUtils;
 import org.geysermc.mcprotocollib.network.ProxyInfo;
+import org.geysermc.mcprotocollib.network.crypt.SessionKeys;
 import org.jspecify.annotations.Nullable;
 
-import javax.crypto.SecretKey;
 import java.io.IOException;
-import java.math.BigInteger;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.security.PublicKey;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -32,32 +28,11 @@ public class SessionService {
     private ProxyInfo proxy;
 
     /**
-     * Calculates the server ID from a base string, public key, and secret key.
-     *
-     * @param base Base server ID to use.
-     * @param publicKey Public key to use.
-     * @param secretKey Secret key to use.
-     * @return The calculated server ID.
-     * @throws IllegalStateException If the server ID hash algorithm is unavailable.
-     */
-    public static String getServerId(String base, PublicKey publicKey, SecretKey secretKey) {
-        try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-1");
-            digest.update(base.getBytes(StandardCharsets.ISO_8859_1));
-            digest.update(secretKey.getEncoded());
-            digest.update(publicKey.getEncoded());
-            return new BigInteger(digest.digest()).toString(16);
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("Server ID hash algorithm unavailable.", e);
-        }
-    }
-
-    /**
      * Joins a server.
      *
      * @param profile Profile to join the server with.
      * @param authenticationToken Authentication token to join the server with.
-     * @param serverId ID of the server to join.
+     * @param serverId Authentication digest from {@link SessionKeys#computeKeysAuthenticationDigest()}.
      * @throws IOException If an error occurs while making the request.
      */
     public void joinServer(GameProfile profile, String authenticationToken, String serverId) throws IOException {
@@ -69,7 +44,7 @@ public class SessionService {
      * Gets the profile of the given user if they are currently logged in to the given server.
      *
      * @param name Name of the user to get the profile of.
-     * @param serverId ID of the server to check if they're logged in to.
+     * @param serverId Authentication digest from {@link SessionKeys#computeKeysAuthenticationDigest()}.
      * @return The profile of the given user, or null if they are not logged in to the given server.
      * @throws IOException If an error occurs while making the request.
      */

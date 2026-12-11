@@ -42,6 +42,55 @@ public class ChunkTest {
     }
 
     @Test
+    void fullResolutionBiomesKeepNextSectionAligned() {
+        var buf = Unpooled.buffer();
+        try {
+            // Empty blocks, then 4096 one-bit biome indices. Only the first 64 use biome 5.
+            buf.writeInt(0).writeByte(0).writeByte(0);
+            buf.writeByte(1).writeByte(2).writeByte(5).writeByte(7);
+            buf.writeLong(0);
+            for (var i = 1; i < 64; i++) {
+                buf.writeLong(-1L);
+            }
+            // A second section with singleton block and biome palettes.
+            buf.writeInt(0).writeByte(0).writeByte(0).writeByte(0).writeByte(11);
+
+            var first = MinecraftTypes.readChunkSection(buf, paletteConfig);
+            var second = MinecraftTypes.readChunkSection(buf, paletteConfig);
+            assertEquals(5, first.getBiome(15, 0, 3));
+            assertEquals(7, first.getBiome(0, 0, 4));
+            assertEquals(7, first.getBiome(15, 15, 15));
+            assertEquals(11, second.getBiome(0, 0, 0));
+            assertFalse(buf.isReadable());
+        } finally {
+            buf.release();
+        }
+    }
+
+    @Test
+    void biomePalettesStayIndirectThroughEightBits() {
+        var section = new ChunkSection(paletteConfig);
+        for (var bits = 1; bits <= 8; bits++) {
+            var size = 1 << bits;
+            for (var i = 0; i < size; i++) {
+                section.setBiome(i & 15, 15, i >> 4, i);
+            }
+            var buf = Unpooled.buffer();
+            try {
+                MinecraftTypes.writeDataPalette(buf, section.getBiomeData());
+                assertEquals(bits, buf.getUnsignedByte(0));
+                var decoded = MinecraftTypes.readDataPalette(buf, PaletteType.BIOME, paletteConfig);
+                assertFalse(buf.isReadable());
+                for (var i = 0; i < size; i++) {
+                    assertEquals(i, decoded.get(i & 15, 15, i >> 4));
+                }
+            } finally {
+                buf.release();
+            }
+        }
+    }
+
+    @Test
     public void testChunkSectionEncoding() {
         for (ChunkSection section : chunkSectionsToTest) {
             ByteBuf buf = Unpooled.buffer();

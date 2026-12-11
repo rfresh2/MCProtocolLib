@@ -7,10 +7,7 @@ import lombok.With;
 import org.geysermc.mcprotocollib.protocol.codec.MinecraftPacket;
 import org.geysermc.mcprotocollib.protocol.codec.MinecraftTypes;
 
-import java.security.GeneralSecurityException;
-import java.security.KeyFactory;
 import java.security.PublicKey;
-import java.security.spec.X509EncodedKeySpec;
 import java.util.UUID;
 
 @Data
@@ -25,8 +22,6 @@ public class ServerboundChatSessionUpdatePacket implements MinecraftPacket {
     public ServerboundChatSessionUpdatePacket(ByteBuf in) {
         this.sessionId = MinecraftTypes.readUUID(in);
         this.expiresAt = in.readLong();
-        // todo: make sure read checks public key len max
-        a
         this.publicKey = MinecraftTypes.readX509RSAPublicKey(in);
         this.keySignature = MinecraftTypes.readByteArray(in, 4096);
     }

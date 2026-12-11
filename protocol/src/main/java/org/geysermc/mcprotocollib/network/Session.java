@@ -4,6 +4,7 @@ import io.netty.channel.Channel;
 import io.netty.channel.ChannelFuture;
 import io.netty.channel.ChannelFutureListener;
 import net.kyori.adventure.text.Component;
+import org.geysermc.mcprotocollib.network.crypt.SessionKeys;
 import org.geysermc.mcprotocollib.network.event.session.SessionListener;
 import org.geysermc.mcprotocollib.network.packet.Packet;
 import org.geysermc.mcprotocollib.network.tcp.FlushHandler;
@@ -14,7 +15,6 @@ import org.jetbrains.annotations.NotNull;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 
-import javax.crypto.SecretKey;
 import java.net.SocketAddress;
 import java.util.List;
 import java.util.Map;
@@ -193,6 +193,8 @@ public interface Session {
 
     /**
      * Sets the compression packet length threshold for this session (-1 = disabled).
+     * During login, store the advertised threshold until compression is acknowledged.
+     * Apply it after writing the acknowledgement on the client or receiving it on the server.
      *
      * @param threshold             The new compression threshold.
      * @param level                 Higher level = more compression, but more CPU. -1 = default level
@@ -203,9 +205,11 @@ public interface Session {
     /**
      * Enables encryption for this session.
      *
-     * @param key the secret key to encrypt with
+     * Call after writing the encryption acknowledgement on the client or receiving it on the server.
+     *
+     * @param keys negotiated session keys for this connection
      */
-    void enableEncryption(SecretKey key);
+    void enableEncryption(SessionKeys keys);
 
     /**
      * Gets the connect timeout for this session in seconds.

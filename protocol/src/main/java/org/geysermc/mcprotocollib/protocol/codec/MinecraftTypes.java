@@ -496,10 +496,6 @@ public class MinecraftTypes {
         return MinecraftTypes.readByteArray(buf, MinecraftTypes::readVarInt, MAX_BYTE_ARRAY_SIZE);
     }
 
-    public static byte[] readByteArray(ByteBuf buf, int maxSize) {
-        return MinecraftTypes.readByteArray(buf, MinecraftTypes::readVarInt, maxSize);
-    }
-
     public static byte[] readByteArray(ByteBuf buf, int maxLength) {
         return MinecraftTypes.readByteArray(buf, bufx -> {
             int length = MinecraftTypes.readVarInt(bufx);
@@ -1268,6 +1264,12 @@ public class MinecraftTypes {
             case BlockParticleData blockData -> {
                 MinecraftTypes.writeVarInt(buf, blockData.getBlockState());
             }
+            case BubbleColumnUpParticleData bubbleColumnUpParticleData -> {
+                buf.writeFloat(bubbleColumnUpParticleData.popChance());
+            }
+            case ColorParticleData colorData -> {
+                buf.writeInt(colorData.getColor());
+            }
             case DustColorTransitionParticleData dustData -> {
                 buf.writeInt(dustData.getColor());
                 buf.writeInt(dustData.getNewColor());
@@ -1277,17 +1279,25 @@ public class MinecraftTypes {
                 buf.writeInt(dustData.getColor());
                 buf.writeFloat(dustData.getScale());
             }
-            case ColorParticleData colorData -> {
-                buf.writeInt(colorData.getColor());
+            case GeyserBaseParticleData geyserBaseParticleData -> {
+                buf.writeInt(geyserBaseParticleData.waterBlocks());
+                buf.writeFloat(geyserBaseParticleData.burstImpulseBase());
             }
             case ItemParticleData itemData -> {
                 MinecraftTypes.writeItemStack(buf, itemData.getItemStack());
+            }
+            case PowerParticleData powerParticleData -> {
+                buf.writeFloat(powerParticleData.getPower());
             }
             case SculkChargeParticleData sculkData -> {
                 buf.writeFloat(sculkData.getRoll());
             }
             case ShriekParticleData shriekData -> {
                 MinecraftTypes.writeVarInt(buf, shriekData.getDelay());
+            }
+            case SpellParticleData spellParticleData -> {
+                buf.writeInt(spellParticleData.getColor());
+                buf.writeFloat(spellParticleData.getPower());
             }
             case TrailParticleData trailData -> {
                 buf.writeDouble(trailData.targetX());
@@ -1300,14 +1310,10 @@ public class MinecraftTypes {
                 MinecraftTypes.writePositionSource(buf, vibrationData.getPositionSource());
                 MinecraftTypes.writeVarInt(buf, vibrationData.getArrivalTicks());
             }
-            case CURRENT_DOWN -> {
-                WaterCurrentDownParticleData currentDownData = (WaterCurrentDownParticleData) Objects.requireNonNull(data);
-                buf.writeFloat(currentDownData.radius());
+            case WaterCurrentDownParticleData waterCurrentDownParticleData -> {
+                buf.writeFloat(waterCurrentDownParticleData.radius());
             }
-            case BUBBLE_COLUMN_UP -> {
-                BubbleColumnUpParticleData bubbleColumnUpData = (BubbleColumnUpParticleData) Objects.requireNonNull(data);
-                buf.writeFloat(bubbleColumnUpData.popChance());
-            }
+            default -> throw new IllegalStateException("Unexpected particle type: " + type + " : " + data);
         }
     }
 
@@ -1950,9 +1956,11 @@ public class MinecraftTypes {
 
     public static DataPalette readDataPalette(ByteBuf buf, PaletteType paletteType, PalettedWorldState palettedWorldState) {
         int bitsPerEntry = buf.readByte() & 0xFF;
-        Palette palette = switch (paletteType) {
-            case BLOCK_STATE -> readChunkPalette(buf, bitsPerEntry);
-            case BIOME -> readBiomePalette(buf, bitsPerEntry);
+        Palette palette = switch (bitsPerEntry) {
+            case 0 -> new SingletonPalette(buf);
+            case 1, 2, 3 -> new ListPalette(bitsPerEntry, buf);
+            case 4, 5, 6, 7, 8 -> new MapPalette(bitsPerEntry, buf);
+            default -> GlobalPalette.INSTANCE;
         };
         BitStorage storage;
         if (palette instanceof SingletonPalette) {
@@ -1984,23 +1992,6 @@ public class MinecraftTypes {
 
         long[] data = palette.getStorage().getData();
         MinecraftTypes.writeFixedSizeLongArray(buf, data);
-    }
-
-    private static Palette readChunkPalette(ByteBuf buf, int bitsPerEntry) {
-        return switch (bitsPerEntry) {
-            case 0 -> new SingletonPalette(buf);
-            case 1,2,3 -> new ListPalette(bitsPerEntry, buf);
-            case 4,5,6,7,8 -> new MapPalette(bitsPerEntry, buf);
-            default -> GlobalPalette.INSTANCE;
-        };
-    }
-
-    private static Palette readBiomePalette(ByteBuf buf, int bitsPerEntry) {
-        return switch (bitsPerEntry) {
-            case 0 -> new SingletonPalette(buf);
-            case 1,2,3 -> new ListPalette(bitsPerEntry, buf);
-            default -> GlobalPalette.INSTANCE;
-        };
     }
 
     public static ChunkSection readChunkSection(ByteBuf buf, PalettedWorldState palettedWorldState) {

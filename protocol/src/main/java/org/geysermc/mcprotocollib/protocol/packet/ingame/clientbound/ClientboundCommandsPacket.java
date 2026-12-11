@@ -157,7 +157,7 @@ public class ClientboundCommandsPacket implements MinecraftPacket {
                         properties = new PatternStringProperties(pattern, errorMessage);
                     }
 
-                    case RESOURCE, RESOURCE_OR_TAG, RESOURCE_SELECTOR -> properties = new ResourceProperties(MinecraftTypes.readResourceLocation(in));
+                    case RESOURCE, RESOURCE_OR_TAG, RESOURCE_SELECTOR -> properties = new ResourceProperties(MinecraftTypes.readResourceLocationString(in));
                     case SCORE_HOLDER -> properties = new ScoreHolderProperties(in.readBoolean());
                     case VEC2, VEC3 -> properties = new VectorProperties(in.readBoolean());
                     default -> {
