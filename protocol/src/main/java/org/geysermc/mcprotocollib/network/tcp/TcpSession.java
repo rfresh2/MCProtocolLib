@@ -4,7 +4,6 @@ import com.velocitypowered.natives.util.Natives;
 import io.netty.channel.Channel;
 import io.netty.channel.ChannelFuture;
 import io.netty.channel.ChannelFutureListener;
-import io.netty.channel.ChannelHandler;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ConnectTimeoutException;
 import io.netty.channel.SimpleChannelInboundHandler;
@@ -27,6 +26,7 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import javax.crypto.Cipher;
 import javax.crypto.SecretKey;
 import java.net.ConnectException;
 import java.net.SocketAddress;
@@ -273,40 +273,59 @@ public abstract class TcpSession extends SimpleChannelInboundHandler<Packet> imp
     @Override
     public void setCompressionThreshold(int threshold, final int level, boolean validateDecompression) {
         this.compressionThreshold = threshold;
-        if (this.channel != null) {
-            if (this.compressionThreshold >= 0) {
-                var existingEncoder = (TcpPacketCompressionAndSizeEncoder) this.channel.pipeline().get(TcpPacketCompressionAndSizeEncoder.ID);
-                var existingDecoder = (TcpPacketCompressionDecoder) this.channel.pipeline().get(TcpPacketCompressionDecoder.ID);
-                if (existingDecoder != null && existingEncoder != null) {
-                    return; // we already updated compression threshold on the session field
-                }
-                var compressor = Natives.compress.get().create(level);
-                LOGGER.debug("Initialized compression variant: {}", Natives.compress.getLoadedVariant());
-                var encoder = new TcpPacketCompressionAndSizeEncoder(this, compressor);
-                var decoder = new TcpPacketCompressionDecoder(this, validateDecompression, compressor);
-                this.channel.pipeline().addAfter(TcpPacketSizeEncoder.ID, TcpPacketCompressionAndSizeEncoder.ID, encoder);
-                this.channel.pipeline().addAfter(TcpPacketSizeDecoder.ID, TcpPacketCompressionDecoder.ID, decoder);
-                removeChannelHandler(TcpPacketSizeEncoder.ID);
-            } else {
-                var encoder = removeChannelHandler(TcpPacketCompressionAndSizeEncoder.ID);
-                var decoder = removeChannelHandler(TcpPacketCompressionDecoder.ID);
-                if (encoder != null && decoder != null) {
-                    this.channel.pipeline().addAfter(TcpPacketSizeDecoder.ID, TcpPacketSizeEncoder.ID, new TcpPacketSizeEncoder(this));
-                }
+        if (channel == null) return;
+        if (threshold >= 0) {
+            enableInboundCompression(threshold, level, validateDecompression);
+            enableOutboundCompression(threshold, level);
+        } else {
+            var pipeline = channel.pipeline();
+            if (pipeline.get(TcpPacketCompressionDecoder.ID) != null) {
+                pipeline.remove(TcpPacketCompressionDecoder.ID);
+            }
+            if (pipeline.get(TcpPacketCompressionAndSizeEncoder.ID) != null) {
+                pipeline.replace(TcpPacketCompressionAndSizeEncoder.ID, TcpPacketSizeEncoder.ID, new TcpPacketSizeEncoder(this));
             }
         }
     }
 
-    private ChannelHandler removeChannelHandler(String id) {
-        try {
-            return this.channel.pipeline().remove(id);
-        } catch (final Exception e) {
-            return null;
+    public void enableInboundCompression(int threshold, int level, boolean validateDecompression) {
+        if (threshold < 0) throw new IllegalArgumentException("Missing compression threshold");
+        compressionThreshold = threshold;
+        var pipeline = channel.pipeline();
+        if (pipeline.get(TcpPacketCompressionDecoder.ID) == null) {
+            var decoder = new TcpPacketCompressionDecoder(this, validateDecompression, Natives.compress.get().create(level));
+            pipeline.addAfter(TcpPacketSizeDecoder.ID, TcpPacketCompressionDecoder.ID, decoder);
         }
+    }
+
+    public void enableOutboundCompression(int threshold, int level) {
+        if (threshold < 0) throw new IllegalArgumentException("Missing compression threshold");
+        compressionThreshold = threshold;
+        var pipeline = channel.pipeline();
+        if (pipeline.get(TcpPacketCompressionAndSizeEncoder.ID) == null) {
+            var encoder = new TcpPacketCompressionAndSizeEncoder(this, Natives.compress.get().create(level));
+            pipeline.replace(TcpPacketSizeEncoder.ID, TcpPacketCompressionAndSizeEncoder.ID, encoder);
+        }
+    }
+
+    public void enableInboundEncryption(Cipher decrypt) {
+        channel.pipeline().addBefore(TcpPacketSizeDecoder.ID, TcpPacketEncryptionDecoder.ID,
+            new TcpPacketEncryptionDecoder(this, new StreamCipher(decrypt)));
+    }
+
+    public void enableOutboundEncryption(Cipher encrypt) {
+        // Compression replaces the size encoder, so anchor both ciphers before the size decoder.
+        channel.pipeline().addBefore(TcpPacketSizeDecoder.ID, TcpPacketEncryptionEncoder.ID,
+            new TcpPacketEncryptionEncoder(this, new StreamCipher(encrypt)));
     }
 
     @Override
     public void enableEncryption(SecretKey key) {
+        enableEncryption(key, TcpPacketEncryptionDecoder.ID, TcpPacketEncryptionEncoder.ID);
+    }
+
+    /** Allows protocol translators to locate and replace the negotiated ciphers by name. */
+    public void enableEncryption(SecretKey key, String decoderName, String encoderName) {
         if (channel == null) {
             throw new IllegalStateException("Connect the client before initializing encryption!");
         }
@@ -317,8 +336,8 @@ public abstract class TcpSession extends SimpleChannelInboundHandler<Packet> imp
             var encrypt = factory.forEncryption(key);
             var encoder = new TcpPacketEncryptionEncoder(this, encrypt);
             var decoder = new TcpPacketEncryptionDecoder(this, decrypt);
-            this.channel.pipeline().addBefore(TcpPacketSizeDecoder.ID, TcpPacketEncryptionDecoder.ID, decoder);
-            this.channel.pipeline().addBefore(TcpPacketSizeEncoder.ID, TcpPacketEncryptionEncoder.ID, encoder);
+            this.channel.pipeline().addBefore(TcpPacketSizeDecoder.ID, decoderName, decoder);
+            this.channel.pipeline().addBefore(TcpPacketSizeEncoder.ID, encoderName, encoder);
         } catch (final GeneralSecurityException e) {
             throw new RuntimeException("Failed to initialize encryption.", e);
         }
