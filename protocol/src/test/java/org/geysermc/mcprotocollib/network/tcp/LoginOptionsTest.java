@@ -16,6 +16,7 @@ import org.junit.jupiter.api.Test;
 
 import javax.crypto.Cipher;
 import javax.crypto.Mac;
+import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 import java.security.SecureRandom;
 import java.util.HexFormat;
@@ -64,7 +65,9 @@ class LoginOptionsTest {
 
             // Match the client's stream position, then exercise the reverse installation order.
             server.setCompressionThreshold(8, -1, true);
-            server.enableEncryption(serverKeys);
+            server.enableEncryption(serverKeys, "via-decrypt", "via-encrypt");
+            assertNotNull(inbound.pipeline().get("via-decrypt"));
+            assertNotNull(inbound.pipeline().get("via-encrypt"));
             server.setCompressionThreshold(-1, -1, true);
             assertTrue(inbound.writeInbound(Unpooled.wrappedBuffer(ack)));
             assertArrayEquals(new byte[]{3}, read(inbound.readInbound()));
@@ -75,6 +78,44 @@ class LoginOptionsTest {
         } finally {
             outbound.finishAndReleaseAll();
             inbound.finishAndReleaseAll();
+        }
+    }
+
+    @Test
+    void translatedConnectionEnablesEachDirectionSeparately() throws Exception {
+        var client = new TcpClientSession("localhost", 0, new MinecraftProtocol(), null);
+        var peer = new TcpClientSession("localhost", 0, new MinecraftProtocol(), null);
+        var local = channel(client);
+        var remote = channel(peer);
+        try {
+            var key = new SecretKeySpec(new byte[16], "AES");
+            var iv = new IvParameterSpec(key.getEncoded());
+            var decrypt = Cipher.getInstance("AES/CFB8/NoPadding");
+            decrypt.init(Cipher.DECRYPT_MODE, key, iv);
+            var encrypt = Cipher.getInstance("AES/CFB8/NoPadding");
+            encrypt.init(Cipher.ENCRYPT_MODE, key, iv);
+
+            peer.setCompressionThreshold(16, 3, false);
+            peer.enableEncryption(key, "via-decrypt", "via-encrypt");
+            assertNotNull(remote.pipeline().get("via-decrypt"));
+            assertNotNull(remote.pipeline().get("via-encrypt"));
+
+            client.enableInboundEncryption(decrypt);
+            client.enableInboundCompression(16, 3, false);
+            transfer(remote, local, new byte[128]);
+            client.getPacketProtocol().setOutboundState(ProtocolState.LOGIN);
+            local.pipeline().addBefore(local.pipeline().context(client).name(), TcpPacketCodec.ID, new TcpPacketCodec(client, true));
+            client.send(ServerboundOptionsAppliedPacket.INSTANCE);
+            local.pipeline().remove(TcpPacketCodec.ID);
+            assertArrayEquals(new byte[]{1, 5}, drain(local));
+
+            client.enableOutboundEncryption(encrypt);
+            client.enableOutboundCompression(16, 3);
+            transfer(local, remote, new byte[128]);
+            transfer(remote, local, new byte[]{1, 2});
+        } finally {
+            local.finishAndReleaseAll();
+            remote.finishAndReleaseAll();
         }
     }
 
