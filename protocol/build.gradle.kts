@@ -4,7 +4,7 @@ plugins {
     `java-library`
 }
 
-version = "26.4.0"
+version = "26.4.1"
 description = "MCProtocolLib is a simple library for communicating with Minecraft clients and servers."
 val javaVersion = JavaLanguageVersion.of(25)
 

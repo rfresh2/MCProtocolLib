@@ -1,10 +1,10 @@
-name: MCProtocolLib 26.4.0 Publish
+name: MCProtocolLib 26.4.1 Publish
 
 on:
   workflow_dispatch:
   push:
     branches:
-      - "26.4.0"
+      - "26.4.1"
 
 jobs:
   build:
@@ -30,7 +30,7 @@ jobs:
         env:
           MAVEN_USERNAME: ${{ secrets.MAVEN_USERNAME }}
           MAVEN_PASSWORD: ${{ secrets.MAVEN_PASSWORD }}
-          PUBLISH_VERSION: "26.4.0.${{ github.run_number }}"
+          PUBLISH_VERSION: "26.4.1.${{ github.run_number }}"
         run: ./gradlew build publishMavenPublicationToVcRepository
 
       - name: Upload Artifact
