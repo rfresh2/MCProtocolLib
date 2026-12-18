@@ -1183,8 +1183,8 @@ public class MinecraftTypes {
     public static PlayerSpawnInfo readPlayerSpawnInfo(ByteBuf buf) {
         int dimension = MinecraftTypes.readVarInt(buf);
         Key worldName = MinecraftTypes.readResourceLocation(buf);
-        GameMode gameMode = GameMode.byId(buf.readByte());
-        GameMode previousGamemode = GameMode.byNullableId(buf.readByte());
+        GameMode gameMode = GameMode.byId(MinecraftTypes.readVarInt(buf));
+        GameMode previousGamemode = GameMode.byOptionalId(MinecraftTypes.readVarInt(buf));
         boolean flat = buf.readBoolean();
         GlobalPos lastDeathPos = MinecraftTypes.readNullable(buf, MinecraftTypes::readGlobalPos);
         int portalCooldown = MinecraftTypes.readVarInt(buf);
@@ -1195,8 +1195,8 @@ public class MinecraftTypes {
     public static void writePlayerSpawnInfo(ByteBuf buf, PlayerSpawnInfo info) {
         MinecraftTypes.writeVarInt(buf, info.getDimension());
         MinecraftTypes.writeResourceLocation(buf, info.getWorldName());
-        buf.writeByte(info.getGameMode().ordinal());
-        buf.writeByte(GameMode.toNullableId(info.getPreviousGamemode()));
+        MinecraftTypes.writeVarInt(buf, info.getGameMode().ordinal());
+        MinecraftTypes.writeVarInt(buf, GameMode.toOptionalId(info.getPreviousGamemode()));
         buf.writeBoolean(info.isFlat());
         MinecraftTypes.writeNullable(buf, info.getLastDeathPos(), MinecraftTypes::writeGlobalPos);
         MinecraftTypes.writeVarInt(buf, info.getPortalCooldown());
